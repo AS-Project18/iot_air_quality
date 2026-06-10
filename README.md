@@ -303,17 +303,19 @@ http://localhost:8080/api
 
 ### Authentication
 
-Semua endpoint API memerlukan API Key di header:
+Endpoint untuk IoT (POST sensor data) memerlukan API Key di header:
 
 ```
-X-API-Key: your-api-key-here
+X-API-Key: your-device-api-key
 ```
+
+Endpoint lainnya untuk dashboard dapat diakses tanpa API key.
 
 ### Endpoints
 
 #### 1. Post Sensor Data (dari ESP32)
 
-**POST** `/api/iot/data`
+**POST** `/api/iot/readings`
 
 **Headers:**
 
@@ -326,7 +328,7 @@ X-API-Key: your-device-api-key
 
 ```json
 {
-  "device_id": "ESP32-001",
+  "device_code": "ESP32-001",
   "pm25": 35.5,
   "co": 2.3,
   "eco2": 450,
@@ -336,32 +338,15 @@ X-API-Key: your-device-api-key
 }
 ```
 
-**Response Success (200):**
+**Response Success (201):**
 
 ```json
 {
-  "status": "success",
-  "message": "Data received successfully",
+  "status": true,
+  "message": "Data sensor berhasil disimpan",
   "data": {
-    "reading_id": 123,
-    "air_quality_status": "Sedang",
-    "alert_created": false
-  }
-}
-```
-
-#### 2. Get Latest Readings
-
-**GET** `/api/readings/latest`
-
-**Response:**
-
-```json
-{
-  "status": "success",
-  "data": {
-    "reading_id": 123,
-    "device_id": "ESP32-001",
+    "id": 123,
+    "device_id": 1,
     "pm25": 35.5,
     "co": 2.3,
     "eco2": 450,
@@ -369,22 +354,286 @@ X-API-Key: your-device-api-key
     "temperature": 26.5,
     "humidity": 65.2,
     "air_quality_status": "Sedang",
+    "air_quality_score": 65.5,
+    "recommendation": "Pertimbangkan untuk membuka jendela",
+    "dominant_parameter": "pm25",
+    "created_at": "2026-06-10 14:30:00"
+  },
+  "air_quality": {
+    "status": "Sedang",
+    "score": 65.5,
+    "recommendation": "Pertimbangkan untuk membuka jendela",
+    "dominant_parameter": "pm25"
+  },
+  "alerts_count": 0
+}
+```
+
+**Response Error (400):**
+
+```json
+{
+  "status": false,
+  "message": "Validasi gagal",
+  "data": {
+    "errors": {
+      "pm25": "Field pm25 harus diisi"
+    }
+  }
+}
+```
+
+#### 2. Get Latest Reading
+
+**GET** `/api/readings/latest`
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Data sensor terbaru berhasil diambil",
+  "data": {
+    "device_code": "ESP32-001",
+    "device_name": "Sensor Ruang Lab",
+    "room_name": "Laboratorium Komputer",
+    "pm25": 35.5,
+    "co": 2.3,
+    "eco2": 450,
+    "tvoc": 120,
+    "temperature": 26.5,
+    "humidity": 65.2,
+    "air_quality_status": "Sedang",
+    "air_quality_score": 65.5,
+    "recommendation": "Pertimbangkan untuk membuka jendela",
+    "dominant_parameter": "pm25",
     "created_at": "2026-06-10 14:30:00"
   }
 }
 ```
 
-#### 3. Get Readings History
+#### 3. Get Recent Readings (10 data terbaru)
 
-**GET** `/api/readings?start_date=2026-06-01&end_date=2026-06-10&limit=100`
+**GET** `/api/readings/recent`
 
-#### 4. Get Active Alerts
+**Response:**
 
-**GET** `/api/alerts/active`
+```json
+{
+  "status": true,
+  "message": "10 data sensor terbaru berhasil diambil",
+  "data": [
+    {
+      "device_code": "ESP32-001",
+      "device_name": "Sensor Ruang Lab",
+      "room_name": "Laboratorium Komputer",
+      "pm25": 35.5,
+      "co": 2.3,
+      "eco2": 450,
+      "tvoc": 120,
+      "temperature": 26.5,
+      "humidity": 65.2,
+      "air_quality_status": "Sedang",
+      "air_quality_score": 65.5,
+      "created_at": "2026-06-10 14:30:00"
+    }
+  ]
+}
+```
 
-#### 5. Get Device Status
+#### 4. Get Readings History
 
-**GET** `/api/devices/{device_id}/status`
+**GET** `/api/readings/history?device_id=1&start_date=2026-06-01&end_date=2026-06-10`
+
+**Query Parameters:**
+
+- `device_id` (optional): ID device untuk filter
+- `start_date` (optional): Tanggal mulai (format: YYYY-MM-DD)
+- `end_date` (optional): Tanggal akhir (format: YYYY-MM-DD)
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Riwayat data sensor berhasil diambil",
+  "data": [
+    {
+      "device_code": "ESP32-001",
+      "device_name": "Sensor Ruang Lab",
+      "room_name": "Laboratorium Komputer",
+      "pm25": 35.5,
+      "co": 2.3,
+      "eco2": 450,
+      "tvoc": 120,
+      "temperature": 26.5,
+      "humidity": 65.2,
+      "air_quality_status": "Sedang",
+      "air_quality_score": 65.5,
+      "created_at": "2026-06-10 14:30:00"
+    }
+  ]
+}
+```
+
+#### 5. Get Alerts
+
+**GET** `/api/alerts?device_id=1&level=buruk&unread=1&start_date=2026-06-01&end_date=2026-06-10`
+
+**Query Parameters:**
+
+- `device_id` (optional): ID device untuk filter
+- `level` (optional): Level alert (sedang, buruk, berbahaya)
+- `unread` (optional): Filter alert belum dibaca (1 = belum dibaca)
+- `start_date` (optional): Tanggal mulai (format: YYYY-MM-DD)
+- `end_date` (optional): Tanggal akhir (format: YYYY-MM-DD)
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Data alert berhasil diambil",
+  "data": [
+    {
+      "id": 15,
+      "device_code": "ESP32-001",
+      "device_name": "Sensor Ruang Lab",
+      "room_name": "Laboratorium Komputer",
+      "parameter": "pm25",
+      "value": 55.5,
+      "threshold_value": 35.4,
+      "level": "buruk",
+      "message": "Kadar PM2.5 melebihi batas aman",
+      "recommendation": "Gunakan air purifier atau buka jendela",
+      "is_read": 0,
+      "created_at": "2026-06-10 14:30:00"
+    }
+  ]
+}
+```
+
+#### 6. Mark Alert as Read
+
+**POST** `/api/alerts/mark-read/15`
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Alert berhasil ditandai sebagai sudah dibaca"
+}
+```
+
+#### 7. Mark All Alerts as Read
+
+**POST** `/api/alerts/mark-all-read`
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Semua alert berhasil ditandai sebagai sudah dibaca"
+}
+```
+
+#### 8. Get Latest Prediction
+
+**GET** `/api/predictions/latest?device_id=1`
+
+**Query Parameters:**
+
+- `device_id` (optional): ID device untuk filter
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Data prediksi terbaru berhasil diambil",
+  "data": {
+    "id": 5,
+    "device_id": 1,
+    "device_code": "ESP32-001",
+    "device_name": "Sensor Ruang Lab",
+    "room_name": "Laboratorium Komputer",
+    "predicted_pm25": 38.2,
+    "predicted_co": 2.5,
+    "predicted_eco2": 480,
+    "predicted_tvoc": 130,
+    "predicted_temperature": 27.0,
+    "predicted_humidity": 66.0,
+    "predicted_status": "Sedang",
+    "prediction_minutes": 30,
+    "confidence_score": 85.5,
+    "trend_direction": "naik",
+    "created_at": "2026-06-10 14:00:00"
+  }
+}
+```
+
+#### 9. Generate Prediction
+
+**POST** `/api/predictions/generate`
+
+**Request Body:**
+
+```json
+{
+  "device_id": 1,
+  "prediction_minutes": 30
+}
+```
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Prediksi berhasil dibuat",
+  "data": {
+    "id": 6,
+    "device_id": 1,
+    "predicted_pm25": 38.2,
+    "predicted_co": 2.5,
+    "predicted_eco2": 480,
+    "predicted_tvoc": 130,
+    "predicted_temperature": 27.0,
+    "predicted_humidity": 66.0,
+    "predicted_status": "Sedang",
+    "prediction_minutes": 30,
+    "confidence_score": 85.5,
+    "trend_direction": "naik",
+    "created_at": "2026-06-10 14:30:00"
+  }
+}
+```
+
+#### 10. Get Devices Status
+
+**GET** `/api/devices/status`
+
+**Response:**
+
+```json
+{
+  "status": true,
+  "message": "Status perangkat berhasil diambil",
+  "data": [
+    {
+      "id": 1,
+      "device_code": "ESP32-001",
+      "device_name": "Sensor Ruang Lab",
+      "room_name": "Laboratorium Komputer",
+      "status": "online",
+      "last_seen": "2026-06-10 14:30:00",
+      "connection_status": "online"
+    }
+  ]
+}
+```
 
 ## 💻 Cara Penggunaan
 
