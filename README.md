@@ -234,6 +234,271 @@ Password: admin123
 3. Tambah perangkat baru dan salin API Key
 4. Masukkan API Key ke kode ESP32
 
+### 9. Konfigurasi ESP32 (Perangkat IoT)
+
+#### Library yang Dibutuhkan
+
+Install library berikut melalui Arduino IDE Library Manager:
+
+- **WiFi.h** - Built-in ESP32
+- **HTTPClient.h** - Built-in ESP32
+- **ArduinoJson** - by Benoit Blanchon (versi 6.x)
+- **Adafruit_Sensor** - by Adafruit
+- **DHT sensor library** - by Adafruit
+- **Adafruit_SGP30** - by Adafruit
+- **PMS Library** - by Fu Zhicheng
+
+#### Konfigurasi WiFi dan API
+
+Buat file konfigurasi di ESP32:
+
+```cpp
+// WiFi Configuration
+const char* WIFI_SSID = "Nama_WiFi_Anda";
+const char* WIFI_PASSWORD = "Password_WiFi_Anda";
+
+// API Configuration
+const char* API_URL = "http://192.168.1.100:8080/api/iot/readings";
+const char* API_KEY = "your-device-api-key-from-dashboard";
+const char* DEVICE_CODE = "ESP32-001";
+
+// Sensor Reading Interval (milliseconds)
+const unsigned long READING_INTERVAL = 5000; // 5 detik
+```
+
+#### Contoh Kode ESP32 Lengkap
+
+```cpp
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include <DHT.h>
+#include "PMS.h"
+#include <Adafruit_SGP30.h>
+
+// WiFi & API Configuration
+const char* WIFI_SSID = "Your_WiFi_SSID";
+const char* WIFI_PASSWORD = "Your_WiFi_Password";
+const char* API_URL = "http://192.168.1.100:8080/api/iot/readings";
+const char* API_KEY = "your-api-key-here";
+const char* DEVICE_CODE = "ESP32-001";
+
+// Sensor Pins
+#define DHTPIN 4
+#define DHTTYPE DHT22
+#define MQ7_PIN 34
+#define PMS_RX_PIN 16
+#define PMS_TX_PIN 17
+
+// Initialize Sensors
+DHT dht(DHTPIN, DHTTYPE);
+PMS pms(Serial2);
+PMS::DATA pmsData;
+Adafruit_SGP30 sgp;
+
+// Timing
+unsigned long lastReading = 0;
+const unsigned long READING_INTERVAL = 5000;
+
+void setup() {
+  Serial.begin(115200);
+  Serial2.begin(9600, SERIAL_8N1, PMS_RX_PIN, PMS_TX_PIN);
+  
+  // Initialize WiFi
+  connectWiFi();
+  
+  // Initialize Sensors
+  dht.begin();
+  pms.passiveMode();
+  
+  if (!sgp.begin()) {
+    Serial.println("SGP30 sensor tidak ditemukan!");
+    while (1);
+  }
+  
+  Serial.println("Sistem siap!");
+}
+
+void loop() {
+  // Cek koneksi WiFi
+  if (WiFi.status() != WL_CONNECTED) {
+    connectWiFi();
+  }
+  
+  // Baca dan kirim data setiap interval
+  if (millis() - lastReading >= READING_INTERVAL) {
+    readAndSendSensorData();
+    lastReading = millis();
+  }
+}
+
+void connectWiFi() {
+  Serial.print("Menghubungkan ke WiFi");
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+    delay(500);
+    Serial.print(".");
+    attempts++;
+  }
+  
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\nWiFi terhubung!");
+    Serial.print("IP Address: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("\nGagal terhubung ke WiFi!");
+  }
+}
+
+void readAndSendSensorData() {
+  // Baca sensor DHT22 (Suhu & Kelembaban)
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+  
+  // Baca sensor PMS5003 (PM2.5)
+  pms.requestRead();
+  float pm25 = 0.0;
+  if (pms.readUntil(pmsData)) {
+    pm25 = pmsData.PM_AE_UG_2_5;
+  }
+  
+  // Baca sensor MQ-7 (CO)
+  int mq7Raw = analogRead(MQ7_PIN);
+  float co = map(mq7Raw, 0, 4095, 0, 100) / 10.0; // Konversi ke ppm
+  
+  // Baca sensor SGP30 (eCO2 & TVOC)
+  if (!sgp.IAQmeasure()) {
+    Serial.println("Gagal membaca SGP30");
+    return;
+  }
+  float eco2 = sgp.eCO2;
+  float tvoc = sgp.TVOC;
+  
+  // Validasi data
+  if (isnan(temperature) || isnan(humidity)) {
+    Serial.println("Gagal membaca DHT22!");
+    return;
+  }
+  
+  // Tampilkan data di Serial Monitor
+  Serial.println("\n===== Data Sensor =====");
+  Serial.printf("PM2.5: %.1f µg/m³\n", pm25);
+  Serial.printf("CO: %.1f ppm\n", co);
+  Serial.printf("eCO2: %.0f ppm\n", eco2);
+  Serial.printf("TVOC: %.0f ppb\n", tvoc);
+  Serial.printf("Temperature: %.1f °C\n", temperature);
+  Serial.printf("Humidity: %.1f %%\n", humidity);
+  Serial.println("======================");
+  
+  // Kirim data ke server
+  sendToServer(pm25, co, eco2, tvoc, temperature, humidity);
+}
+
+void sendToServer(float pm25, float co, float eco2, float tvoc, 
+                  float temperature, float humidity) {
+  
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("WiFi tidak terhubung!");
+    return;
+  }
+  
+  HTTPClient http;
+  http.begin(API_URL);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-API-Key", API_KEY);
+  
+  // Buat JSON payload
+  StaticJsonDocument<256> doc;
+  doc["device_code"] = DEVICE_CODE;
+  doc["pm25"] = round(pm25 * 10) / 10.0;
+  doc["co"] = round(co * 10) / 10.0;
+  doc["eco2"] = (int)eco2;
+  doc["tvoc"] = (int)tvoc;
+  doc["temperature"] = round(temperature * 10) / 10.0;
+  doc["humidity"] = round(humidity * 10) / 10.0;
+  
+  String jsonString;
+  serializeJson(doc, jsonString);
+  
+  Serial.println("\nMengirim data ke server...");
+  Serial.println(jsonString);
+  
+  // Kirim HTTP POST request
+  int httpResponseCode = http.POST(jsonString);
+  
+  // Handle response
+  if (httpResponseCode > 0) {
+    String response = http.getString();
+    Serial.printf("HTTP Response code: %d\n", httpResponseCode);
+    Serial.println("Response: " + response);
+    
+    if (httpResponseCode == 201) {
+      Serial.println("✓ Data berhasil dikirim!");
+    } else {
+      Serial.println("✗ Data gagal disimpan di server");
+    }
+  } else {
+    Serial.printf("✗ Error mengirim data: %s\n", 
+                  http.errorToString(httpResponseCode).c_str());
+  }
+  
+  http.end();
+}
+```
+
+#### Troubleshooting ESP32
+
+**Problem: WiFi tidak terhubung**
+
+- Pastikan SSID dan password benar
+- Cek jarak ESP32 dengan router
+- Pastikan WiFi 2.4GHz (ESP32 tidak support 5GHz)
+
+**Problem: HTTP Error 401 (Unauthorized)**
+
+- Cek API Key sudah benar
+- Pastikan device sudah terdaftar di dashboard
+- Cek header `X-API-Key` sudah dikirim
+
+**Problem: HTTP Error 400 (Bad Request)**
+
+- Cek format JSON sudah benar
+- Pastikan semua field required terisi
+- Cek tipe data (pm25 harus float, eco2 harus int, dll)
+
+**Problem: Sensor tidak terbaca**
+
+- Cek koneksi kabel sensor
+- Pastikan library sensor sudah terinstall
+- Cek pin yang digunakan sudah benar
+- Test sensor satu per satu
+
+**Problem: Data tidak muncul di dashboard**
+
+- Cek response code dari server (harus 201)
+- Buka Serial Monitor untuk lihat error
+- Pastikan device_code sesuai dengan yang di dashboard
+- Cek koneksi internet server
+
+#### Monitoring ESP32
+
+Gunakan Serial Monitor (115200 baud) untuk melihat:
+
+- Status koneksi WiFi
+- Data sensor yang terbaca
+- Response dari server
+- Error messages
+
+#### Tips Optimasi
+
+1. **Power Management**: Gunakan deep sleep jika interval pengiriman > 30 detik
+2. **Error Handling**: Tambahkan retry mechanism jika gagal kirim data
+3. **Data Buffering**: Simpan data ke SPIFFS jika offline, kirim saat online
+4. **Watchdog Timer**: Gunakan WDT untuk auto-restart jika ESP32 hang
+5. **OTA Update**: Implementasi OTA untuk update firmware secara remote
+
 ## 📁 Struktur Project
 
 ```
