@@ -19,7 +19,7 @@ class AirQualityService
         'baik'      => 100,
         'sedang'    => 70,
         'buruk'     => 35,
-        'berbahaya' => 0,
+        'berbahaya' => 35,
     ];
 
     /**
@@ -92,30 +92,39 @@ class AirQualityService
     }
 
     /**
-     * Tentukan status global berdasarkan level terburuk.
-     * CO mendapat prioritas: jika CO buruk/berbahaya, status langsung mengikuti CO.
+     * Tentukan status global menggunakan rata-rata kategori,
+     * sama seperti perhitungan pada Arduino.
      */
     private function determineGlobalStatus(array $levels): string
     {
-        // Cek CO lebih dulu (prioritas tinggi)
-        if (isset($levels['co'])) {
-            if (in_array($levels['co'], ['buruk', 'berbahaya'], true)) {
-                return $levels['co'];
-            }
+        if (empty($levels)) {
+            return 'baik';
         }
 
-        // Tentukan status global dari level terburuk semua parameter
-        $statusOrder = ['berbahaya', 'buruk', 'sedang', 'baik'];
+        $categoryScore = [
+            'baik'      => 1,
+            'sedang'    => 2,
+            'buruk'     => 3,
+            'berbahaya' => 3,
+        ];
 
-        foreach ($statusOrder as $status) {
-            foreach ($levels as $level) {
-                if ($level === $status) {
-                    return $status;
-                }
-            }
+        $total = 0;
+
+        foreach ($levels as $level) {
+            $total += $categoryScore[$level] ?? 1;
         }
 
-        return 'baik';
+        $iaq = $total / count($levels);
+
+        if ($iaq <= 1.5) {
+            return 'baik';
+        }
+
+        if ($iaq <= 2.3) {
+            return 'sedang';
+        }
+
+        return 'buruk';
     }
 
     /**
